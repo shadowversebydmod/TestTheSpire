@@ -50,20 +50,60 @@ PassingSummaryLines = passingSummaries.ToArray();
         </Task>
     </UsingTask>
 
+    <UsingTask TaskName="GetDisabledSts2ModSettings"
+               TaskFactory="RoslynCodeTaskFactory"
+               AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <ManifestPaths ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+            <EnabledIds ParameterType="System.String[]" />
+            <SettingsLines ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Reference Include="$(MSBuildToolsPath)/Newtonsoft.Json.dll" />
+            <Using Namespace="System.Collections.Generic" />
+            <Using Namespace="System.IO" />
+            <Using Namespace="Newtonsoft.Json" />
+            <Using Namespace="Newtonsoft.Json.Linq" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+var seen = new HashSet<string>(EnabledIds ?? Array.Empty<string>(), StringComparer.Ordinal);
+var lines = new List<ITaskItem>();
+foreach (var manifest in ManifestPaths ?? Array.Empty<ITaskItem>())
+{
+    try
+    {
+        var id = (JToken.Parse(File.ReadAllText(manifest.ItemSpec)) as JObject)?["id"];
+        if (id?.Type != JTokenType.String || string.IsNullOrWhiteSpace((string)id) || !seen.Add((string)id))
+            continue;
+
+        var entry = new JObject { ["id"] = id, ["source"] = "mods_directory", ["is_enabled"] = false };
+        lines.Add(new TaskItem(entry.ToString(Formatting.None) + ","));
+    }
+    catch (Exception ex) when (ex is JsonReaderException || ex is IOException || ex is UnauthorizedAccessException)
+    {
+        Log.LogMessage(MessageImportance.Low, "Skipping mod manifest {0}: {1}", manifest.ItemSpec, ex.Message);
+    }
+}
+SettingsLines = lines.ToArray();
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
     <PropertyGroup>
         <Sts2TestModId Condition="'$(Sts2TestModId)' == '' and '$(AssemblyName)' != ''">$(AssemblyName)</Sts2TestModId>
         <Sts2TestModId Condition="'$(Sts2TestModId)' == ''">$(MSBuildProjectName)</Sts2TestModId>
         <Sts2TestModName Condition="'$(Sts2TestModName)' == ''">$(MSBuildProjectName)</Sts2TestModName>
         <Sts2TestModAuthor Condition="'$(Sts2TestModAuthor)' == ''">shadowversebydmod group</Sts2TestModAuthor>
         <Sts2TestModVersion Condition="'$(Sts2TestModVersion)' == ''">0.1.0</Sts2TestModVersion>
-        <Sts2TestMinGameVersion Condition="'$(Sts2TestMinGameVersion)' == ''">0.111.0</Sts2TestMinGameVersion>
+        <Sts2TestMinGameVersion Condition="'$(Sts2TestMinGameVersion)' == ''">0.114.0</Sts2TestMinGameVersion>
         <Sts2TestAffectsGameplay Condition="'$(Sts2TestAffectsGameplay)' == ''">true</Sts2TestAffectsGameplay>
         <Sts2TestPayloadDir Condition="'$(Sts2TestPayloadDir)' == ''">$(MSBuildProjectDirectory)/mod</Sts2TestPayloadDir>
         <Sts2TestDependencyPayloadRoot Condition="'$(Sts2TestDependencyPayloadRoot)' == ''">$(MSBuildProjectDirectory)/mod-deps</Sts2TestDependencyPayloadRoot>
         <Sts2DisableOtherMods Condition="'$(Sts2DisableOtherMods)' == ''">false</Sts2DisableOtherMods>
+        <!-- FMOD can try a forwarded X display during headless startup on Linux. -->
+        <_Sts2HeadlessDisplay Condition="$([MSBuild]::IsOSPlatform('Linux'))">DISPLAY=</_Sts2HeadlessDisplay>
         <Sts2RequiredModIds Condition="'$(Sts2RequiredModIds)' == ''"></Sts2RequiredModIds>
         <TestTheSpireModId Condition="'$(TestTheSpireModId)' == ''">TestTheSpire</TestTheSpireModId>
-        <TestTheSpireVersion Condition="'$(TestTheSpireVersion)' == ''">0.1.7</TestTheSpireVersion>
+        <TestTheSpireVersion Condition="'$(TestTheSpireVersion)' == ''">0.1.8</TestTheSpireVersion>
         <Sts2XunitAssertModId Condition="'$(Sts2XunitAssertModId)' == ''">xunit.v3.assert</Sts2XunitAssertModId>
         <Sts2XunitAssertVersion Condition="'$(Sts2XunitAssertVersion)' == ''">3.2.2</Sts2XunitAssertVersion>
         <TestTheSpirePayloadDir Condition="'$(TestTheSpirePayloadDir)' == ''">$(Sts2TestDependencyPayloadRoot)/$(TestTheSpireModId)</TestTheSpirePayloadDir>
@@ -227,10 +267,13 @@ PassingSummaryLines = passingSummaries.ToArray();
         <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(Sts2SettingsPath)'))"/>
         <ItemGroup>
             <_Sts2RequiredModId Include="$(Sts2RequiredModIds)" Condition="'$(Sts2RequiredModIds)' != ''"/>
-            <_Sts2InstalledModManifest Include="$(Sts2ModsDir)/*/*.json" Condition="'$(Sts2DisableOtherMods)' == 'true' and '$(Sts2ModsDir)' != '' and Exists('$(Sts2ModsDir)')"/>
-            <_Sts2DisabledModId Include="%(_Sts2InstalledModManifest.Filename)"
-                                Condition="'$(Sts2DisableOtherMods)' == 'true' and !$([System.String]::Copy(';$(Sts2XunitAssertModId);$(TestTheSpireModId);$(Sts2RequiredModIds);$(Sts2MainModId);$(Sts2TestModId);').Contains(';%(_Sts2InstalledModManifest.Filename);'))"/>
+            <_Sts2InstalledModManifest Include="$(Sts2ModsDir)/**/*.json" Condition="'$(Sts2DisableOtherMods)' == 'true' and '$(Sts2ModsDir)' != '' and Exists('$(Sts2ModsDir)')"/>
         </ItemGroup>
+        <GetDisabledSts2ModSettings ManifestPaths="@(_Sts2InstalledModManifest)"
+                                    EnabledIds="$(Sts2XunitAssertModId);$(TestTheSpireModId);$(Sts2RequiredModIds);$(Sts2MainModId);$(Sts2TestModId)"
+                                    Condition="'@(_Sts2InstalledModManifest)' != ''">
+            <Output TaskParameter="SettingsLines" ItemName="_Sts2DisabledModSettings"/>
+        </GetDisabledSts2ModSettings>
         <ItemGroup>
             <_Sts2SettingsLine Include="{"/>
             <_Sts2SettingsLine Include="  &quot;mod_settings&quot;: {"/>
@@ -238,9 +281,9 @@ PassingSummaryLines = passingSummaries.ToArray();
             <_Sts2SettingsLine Include="    &quot;mod_list&quot;: ["/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(Sts2XunitAssertModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true },"/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(TestTheSpireModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true },"/>
-            <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;%(_Sts2RequiredModId.Identity)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true },"/>
+            <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;%(_Sts2RequiredModId.Identity)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true }," Condition="'%(_Sts2RequiredModId.Identity)' != ''"/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(Sts2MainModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true }," Condition="'$(Sts2MainModId)' != ''"/>
-            <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;%(_Sts2DisabledModId.Identity)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: false },"/>
+            <_Sts2SettingsLine Include="@(_Sts2DisabledModSettings)"/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(Sts2TestModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true }"/>
             <_Sts2SettingsLine Include="    ]"/>
             <_Sts2SettingsLine Include="  },"/>
@@ -294,7 +337,7 @@ PassingSummaryLines = passingSummaries.ToArray();
         <MakeDir Directories="$(Sts2TestLogDir)"/>
         <Delete Files="$(Sts2RunLogPath)"/>
         <Exec Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test $(Sts2TestArgs) &gt; &quot;$(Sts2RunLogPath)&quot; 2&gt;&amp;1"
-              EnvironmentVariables="XDG_DATA_HOME=$(Sts2TestXdgDataHome)"
+              EnvironmentVariables="XDG_DATA_HOME=$(Sts2TestXdgDataHome);$(_Sts2HeadlessDisplay)"
               IgnoreExitCode="true"
               IgnoreStandardErrorWarningFormat="true">
             <Output TaskParameter="ExitCode" PropertyName="_Sts2RunExitCode"/>
@@ -319,7 +362,7 @@ PassingSummaryLines = passingSummaries.ToArray();
         <MakeDir Directories="$(Sts2TestLogDir)"/>
         <Delete Files="$(Sts2ListLogPath)"/>
         <Exec Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test --sts2-test-list $(Sts2TestArgs) &gt; &quot;$(Sts2ListLogPath)&quot; 2&gt;&amp;1"
-              EnvironmentVariables="XDG_DATA_HOME=$(Sts2TestXdgDataHome)"
+              EnvironmentVariables="XDG_DATA_HOME=$(Sts2TestXdgDataHome);$(_Sts2HeadlessDisplay)"
               IgnoreExitCode="true"
               IgnoreStandardErrorWarningFormat="true">
             <Output TaskParameter="ExitCode" PropertyName="_Sts2ListExitCode"/>
