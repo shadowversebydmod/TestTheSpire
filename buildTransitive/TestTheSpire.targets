@@ -1,16 +1,111 @@
 <Project>
+    <UsingTask TaskName="FilterTestTheSpireLog"
+               TaskFactory="RoslynCodeTaskFactory"
+               AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <LogPath ParameterType="System.String" Required="true"/>
+            <StartMarker ParameterType="System.String" Required="true"/>
+            <SummaryMarker ParameterType="System.String" Required="true"/>
+            <SummaryLines ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true"/>
+            <PassingSummaryLines ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true"/>
+            <FoundStart ParameterType="System.Boolean" Output="true"/>
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System"/>
+            <Using Namespace="System.Collections.Generic"/>
+            <Using Namespace="System.IO"/>
+            <Using Namespace="Microsoft.Build.Framework"/>
+            <Using Namespace="Microsoft.Build.Utilities"/>
+            <Code Type="Fragment" Language="cs"><![CDATA[
+var summaries = new List<ITaskItem>();
+var passingSummaries = new List<ITaskItem>();
+FoundStart = false;
+
+if (!File.Exists(LogPath))
+{
+    Log.LogMessage(MessageImportance.High, "TestTheSpire full log was not created: {0}", LogPath);
+}
+else
+{
+    foreach (var line in File.ReadLines(LogPath))
+    {
+        if (!FoundStart && line.IndexOf(StartMarker, StringComparison.Ordinal) >= 0)
+            FoundStart = true;
+
+        if (line.IndexOf(SummaryMarker, StringComparison.Ordinal) >= 0)
+        {
+            summaries.Add(new TaskItem(line));
+            if (line.IndexOf(" failed=0 ", StringComparison.Ordinal) >= 0)
+                passingSummaries.Add(new TaskItem(line));
+        }
+
+        if (FoundStart)
+            Log.LogMessage(MessageImportance.High, line);
+    }
+}
+
+SummaryLines = summaries.ToArray();
+PassingSummaryLines = passingSummaries.ToArray();
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <UsingTask TaskName="GetDisabledSts2ModSettings"
+               TaskFactory="RoslynCodeTaskFactory"
+               AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <ManifestPaths ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+            <EnabledIds ParameterType="System.String[]" />
+            <SettingsLines ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Reference Include="$(MSBuildToolsPath)/Newtonsoft.Json.dll" />
+            <Using Namespace="System.Collections.Generic" />
+            <Using Namespace="System.IO" />
+            <Using Namespace="Newtonsoft.Json" />
+            <Using Namespace="Newtonsoft.Json.Linq" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+var seen = new HashSet<string>(EnabledIds ?? Array.Empty<string>(), StringComparer.Ordinal);
+var lines = new List<ITaskItem>();
+foreach (var manifest in ManifestPaths ?? Array.Empty<ITaskItem>())
+{
+    try
+    {
+        var id = (JToken.Parse(File.ReadAllText(manifest.ItemSpec)) as JObject)?["id"];
+        if (id?.Type != JTokenType.String || string.IsNullOrWhiteSpace((string)id) || !seen.Add((string)id))
+            continue;
+
+        var entry = new JObject { ["id"] = id, ["source"] = "mods_directory", ["is_enabled"] = false };
+        lines.Add(new TaskItem(entry.ToString(Formatting.None) + ","));
+    }
+    catch (Exception ex) when (ex is JsonReaderException || ex is IOException || ex is UnauthorizedAccessException)
+    {
+        Log.LogMessage(MessageImportance.Low, "Skipping mod manifest {0}: {1}", manifest.ItemSpec, ex.Message);
+    }
+}
+SettingsLines = lines.ToArray();
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
     <PropertyGroup>
         <Sts2TestModId Condition="'$(Sts2TestModId)' == '' and '$(AssemblyName)' != ''">$(AssemblyName)</Sts2TestModId>
         <Sts2TestModId Condition="'$(Sts2TestModId)' == ''">$(MSBuildProjectName)</Sts2TestModId>
         <Sts2TestModName Condition="'$(Sts2TestModName)' == ''">$(MSBuildProjectName)</Sts2TestModName>
         <Sts2TestModAuthor Condition="'$(Sts2TestModAuthor)' == ''">shadowversebydmod group</Sts2TestModAuthor>
         <Sts2TestModVersion Condition="'$(Sts2TestModVersion)' == ''">0.1.0</Sts2TestModVersion>
+        <Sts2TestMinGameVersion Condition="'$(Sts2TestMinGameVersion)' == ''">0.114.0</Sts2TestMinGameVersion>
         <Sts2TestAffectsGameplay Condition="'$(Sts2TestAffectsGameplay)' == ''">true</Sts2TestAffectsGameplay>
         <Sts2TestPayloadDir Condition="'$(Sts2TestPayloadDir)' == ''">$(MSBuildProjectDirectory)/mod</Sts2TestPayloadDir>
         <Sts2TestDependencyPayloadRoot Condition="'$(Sts2TestDependencyPayloadRoot)' == ''">$(MSBuildProjectDirectory)/mod-deps</Sts2TestDependencyPayloadRoot>
+        <Sts2DisableOtherMods Condition="'$(Sts2DisableOtherMods)' == ''">false</Sts2DisableOtherMods>
+        <!-- FMOD can try a forwarded X display during headless startup on Linux. -->
+        <_Sts2HeadlessDisplay Condition="$([MSBuild]::IsOSPlatform('Linux'))">DISPLAY=</_Sts2HeadlessDisplay>
+        <Sts2RequiredModIds Condition="'$(Sts2RequiredModIds)' == ''"></Sts2RequiredModIds>
         <TestTheSpireModId Condition="'$(TestTheSpireModId)' == ''">TestTheSpire</TestTheSpireModId>
-        <TestTheSpireVersion Condition="'$(TestTheSpireVersion)' == ''">0.1.3</TestTheSpireVersion>
+        <TestTheSpireVersion Condition="'$(TestTheSpireVersion)' == ''">0.1.8</TestTheSpireVersion>
         <Sts2XunitAssertModId Condition="'$(Sts2XunitAssertModId)' == ''">xunit.v3.assert</Sts2XunitAssertModId>
+        <Sts2XunitAssertVersion Condition="'$(Sts2XunitAssertVersion)' == ''">3.2.2</Sts2XunitAssertVersion>
         <TestTheSpirePayloadDir Condition="'$(TestTheSpirePayloadDir)' == ''">$(Sts2TestDependencyPayloadRoot)/$(TestTheSpireModId)</TestTheSpirePayloadDir>
         <Sts2XunitAssertPayloadDir Condition="'$(Sts2XunitAssertPayloadDir)' == ''">$(Sts2TestDependencyPayloadRoot)/$(Sts2XunitAssertModId)</Sts2XunitAssertPayloadDir>
         <TestTheSpireManifestPath Condition="'$(TestTheSpireManifestPath)' == ''">$(TestTheSpirePayloadDir)/$(TestTheSpireModId).json</TestTheSpireManifestPath>
@@ -20,7 +115,7 @@
         <Sts2GeneratedManifestPath Condition="'$(Sts2GeneratedManifestPath)' == ''">$(Sts2GeneratedManifestDir)/$(Sts2TestModId).json</Sts2GeneratedManifestPath>
         <Sts2TestResultPath Condition="'$(Sts2TestResultPath)' == '' and $([System.IO.Path]::IsPathRooted('$(Sts2GeneratedManifestDir)'))">$(Sts2GeneratedManifestDir)/result.exitcode</Sts2TestResultPath>
         <Sts2TestResultPath Condition="'$(Sts2TestResultPath)' == ''">$(MSBuildProjectDirectory)/$(Sts2GeneratedManifestDir)/result.exitcode</Sts2TestResultPath>
-        <Sts2TestResultEnvironmentVariable>STS2_TEST_RESULT_PATH=$(Sts2TestResultPath)</Sts2TestResultEnvironmentVariable>
+        <Sts2TestResultEnvironmentVariable Condition="$([MSBuild]::IsOSPlatform('Windows'))">STS2_TEST_RESULT_PATH=$(Sts2TestResultPath)</Sts2TestResultEnvironmentVariable>
         <Sts2TestUserDataHome Condition="'$(Sts2TestUserDataHome)' == '' and '$(Sts2TestXdgDataHome)' != ''">$(Sts2TestXdgDataHome)</Sts2TestUserDataHome>
         <Sts2TestUserDataHome Condition="'$(Sts2TestUserDataHome)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">$(MSBuildProjectDirectory)/obj/Sts2TestUserData/$(Sts2TestModId)</Sts2TestUserDataHome>
         <Sts2TestUserDataHome Condition="'$(Sts2TestUserDataHome)' == ''">/tmp/sts2-combat-tests/$(Sts2TestModId)</Sts2TestUserDataHome>
@@ -28,6 +123,11 @@
         <Sts2TestEnvironmentVariables Condition="'$(Sts2TestEnvironmentVariables)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">APPDATA=$(Sts2TestUserDataHome);LOCALAPPDATA=$(Sts2TestUserDataHome)/Local;XDG_DATA_HOME=$(Sts2TestXdgDataHome)</Sts2TestEnvironmentVariables>
         <Sts2TestEnvironmentVariables Condition="'$(Sts2TestEnvironmentVariables)' == ''">XDG_DATA_HOME=$(Sts2TestXdgDataHome)</Sts2TestEnvironmentVariables>
         <Sts2SettingsPath Condition="'$(Sts2SettingsPath)' == ''">$(Sts2TestUserDataHome)/SlayTheSpire2/default/1/settings.save</Sts2SettingsPath>
+        <Sts2TestLogDir Condition="'$(Sts2TestLogDir)' == ''">$(Sts2TestXdgDataHome)/logs</Sts2TestLogDir>
+        <Sts2RunLogPath Condition="'$(Sts2RunLogPath)' == ''">$(Sts2TestLogDir)/run.log</Sts2RunLogPath>
+        <Sts2ListLogPath Condition="'$(Sts2ListLogPath)' == ''">$(Sts2TestLogDir)/list.log</Sts2ListLogPath>
+        <TestTheSpireOutputStartMarker Condition="'$(TestTheSpireOutputStartMarker)' == ''">] START </TestTheSpireOutputStartMarker>
+        <TestTheSpireSummaryMarker Condition="'$(TestTheSpireSummaryMarker)' == ''"> SUMMARY total=</TestTheSpireSummaryMarker>
         <Sts2Path Condition="'$(Sts2Path)' == '' and '$(Sts2Dir)' != ''">$(Sts2Dir)</Sts2Path>
         <Sts2DataDir Condition="'$(Sts2DataDir)' == '' and '$(Sts2Path)' != '' and $([MSBuild]::IsOSPlatform('Windows'))">$(Sts2Path)/data_sts2_windows_x86_64</Sts2DataDir>
         <Sts2DataDir Condition="'$(Sts2DataDir)' == '' and '$(Sts2Path)' != '' and $([MSBuild]::IsOSPlatform('OSX'))">$(Sts2Path)/SlayTheSpire2.app/Contents/Resources/data_sts2_macos_x86_64</Sts2DataDir>
@@ -79,12 +179,13 @@
             <_Sts2ManifestLine Include="  &quot;author&quot;: &quot;$(Sts2TestModAuthor)&quot;,"/>
             <_Sts2ManifestLine Include="  &quot;description&quot;: &quot;$(Sts2TestModDescription)&quot;,"/>
             <_Sts2ManifestLine Include="  &quot;version&quot;: &quot;$(Sts2TestModVersion)&quot;,"/>
+            <_Sts2ManifestLine Include="  &quot;min_game_version&quot;: &quot;$(Sts2TestMinGameVersion)&quot;,"/>
             <_Sts2ManifestLine Include="  &quot;has_pck&quot;: false,"/>
             <_Sts2ManifestLine Include="  &quot;has_dll&quot;: true,"/>
             <_Sts2ManifestLine Include="  &quot;dependencies&quot;: ["/>
-            <_Sts2ManifestLine Include="    &quot;$(TestTheSpireModId)&quot;," Condition="'$(Sts2MainModId)' != ''"/>
-            <_Sts2ManifestLine Include="    &quot;$(TestTheSpireModId)&quot;" Condition="'$(Sts2MainModId)' == ''"/>
-            <_Sts2ManifestLine Include="    &quot;$(Sts2MainModId)&quot;" Condition="'$(Sts2MainModId)' != ''"/>
+            <_Sts2ManifestLine Include="    { &quot;id&quot;: &quot;$(TestTheSpireModId)&quot;, &quot;min_version&quot;: &quot;$(TestTheSpireVersion)&quot; }," Condition="'$(Sts2MainModId)' != ''"/>
+            <_Sts2ManifestLine Include="    { &quot;id&quot;: &quot;$(TestTheSpireModId)&quot;, &quot;min_version&quot;: &quot;$(TestTheSpireVersion)&quot; }" Condition="'$(Sts2MainModId)' == ''"/>
+            <_Sts2ManifestLine Include="    { &quot;id&quot;: &quot;$(Sts2MainModId)&quot;, &quot;min_version&quot;: null }" Condition="'$(Sts2MainModId)' != ''"/>
             <_Sts2ManifestLine Include="  ],"/>
             <_Sts2ManifestLine Include="  &quot;affects_gameplay&quot;: $(Sts2TestAffectsGameplay)"/>
             <_Sts2ManifestLine Include="}"/>
@@ -122,7 +223,8 @@
             <_Sts2XunitAssertManifestLine Include="  &quot;name&quot;: &quot;xUnit v3 Assert&quot;,"/>
             <_Sts2XunitAssertManifestLine Include="  &quot;author&quot;: &quot;xUnit.net&quot;,"/>
             <_Sts2XunitAssertManifestLine Include="  &quot;description&quot;: &quot;Assertion library dependency for STS2 combat tests.&quot;,"/>
-            <_Sts2XunitAssertManifestLine Include="  &quot;version&quot;: &quot;3.2.2&quot;,"/>
+            <_Sts2XunitAssertManifestLine Include="  &quot;version&quot;: &quot;$(Sts2XunitAssertVersion)&quot;,"/>
+            <_Sts2XunitAssertManifestLine Include="  &quot;min_game_version&quot;: &quot;$(Sts2TestMinGameVersion)&quot;,"/>
             <_Sts2XunitAssertManifestLine Include="  &quot;has_pck&quot;: false,"/>
             <_Sts2XunitAssertManifestLine Include="  &quot;has_dll&quot;: true,"/>
             <_Sts2XunitAssertManifestLine Include="  &quot;dependencies&quot;: [],"/>
@@ -135,10 +237,11 @@
             <_TestTheSpireManifestLine Include="  &quot;author&quot;: &quot;shadowversebydmod group&quot;,"/>
             <_TestTheSpireManifestLine Include="  &quot;description&quot;: &quot;Reusable headless combat test runner for STS2 mods.&quot;,"/>
             <_TestTheSpireManifestLine Include="  &quot;version&quot;: &quot;$(TestTheSpireVersion)&quot;,"/>
+            <_TestTheSpireManifestLine Include="  &quot;min_game_version&quot;: &quot;$(Sts2TestMinGameVersion)&quot;,"/>
             <_TestTheSpireManifestLine Include="  &quot;has_pck&quot;: false,"/>
             <_TestTheSpireManifestLine Include="  &quot;has_dll&quot;: true,"/>
             <_TestTheSpireManifestLine Include="  &quot;dependencies&quot;: ["/>
-            <_TestTheSpireManifestLine Include="    &quot;$(Sts2XunitAssertModId)&quot;"/>
+            <_TestTheSpireManifestLine Include="    { &quot;id&quot;: &quot;$(Sts2XunitAssertModId)&quot;, &quot;min_version&quot;: &quot;$(Sts2XunitAssertVersion)&quot; }"/>
             <_TestTheSpireManifestLine Include="  ],"/>
             <_TestTheSpireManifestLine Include="  &quot;affects_gameplay&quot;: false"/>
             <_TestTheSpireManifestLine Include="}"/>
@@ -172,14 +275,23 @@
         <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(Sts2SettingsPath)'))"/>
         <ItemGroup>
             <_Sts2RequiredModId Include="$(Sts2RequiredModIds)" Condition="'$(Sts2RequiredModIds)' != ''"/>
+            <_Sts2InstalledModManifest Include="$(Sts2ModsDir)/**/*.json" Condition="'$(Sts2DisableOtherMods)' == 'true' and '$(Sts2ModsDir)' != '' and Exists('$(Sts2ModsDir)')"/>
+        </ItemGroup>
+        <GetDisabledSts2ModSettings ManifestPaths="@(_Sts2InstalledModManifest)"
+                                    EnabledIds="$(Sts2XunitAssertModId);$(TestTheSpireModId);$(Sts2RequiredModIds);$(Sts2MainModId);$(Sts2TestModId)"
+                                    Condition="'@(_Sts2InstalledModManifest)' != ''">
+            <Output TaskParameter="SettingsLines" ItemName="_Sts2DisabledModSettings"/>
+        </GetDisabledSts2ModSettings>
+        <ItemGroup>
             <_Sts2SettingsLine Include="{"/>
             <_Sts2SettingsLine Include="  &quot;mod_settings&quot;: {"/>
             <_Sts2SettingsLine Include="    &quot;mods_enabled&quot;: true,"/>
             <_Sts2SettingsLine Include="    &quot;mod_list&quot;: ["/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(Sts2XunitAssertModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true },"/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(TestTheSpireModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true },"/>
-            <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;%(_Sts2RequiredModId.Identity)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true }," Condition="'@(_Sts2RequiredModId)' != ''"/>
+            <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;%(_Sts2RequiredModId.Identity)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true }," Condition="'%(_Sts2RequiredModId.Identity)' != ''"/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(Sts2MainModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true }," Condition="'$(Sts2MainModId)' != ''"/>
+            <_Sts2SettingsLine Include="@(_Sts2DisabledModSettings)"/>
             <_Sts2SettingsLine Include="      { &quot;id&quot;: &quot;$(Sts2TestModId)&quot;, &quot;source&quot;: &quot;mods_directory&quot;, &quot;is_enabled&quot;: true }"/>
             <_Sts2SettingsLine Include="    ]"/>
             <_Sts2SettingsLine Include="  },"/>
@@ -195,6 +307,13 @@
 
     <Target Name="InstallSts2TestDependencyMods" DependsOnTargets="CopySts2TestDependencyMods">
         <Error Condition="'$(Sts2ModsDir)' == ''" Text="Set Sts2ModsDir or Sts2Path before installing STS2 tests."/>
+        <ItemGroup>
+            <_Sts2DependencyModPathConflictingFile Include="$(Sts2ModsDir)/$(Sts2XunitAssertModId)"
+                                                   Condition="Exists('$(Sts2ModsDir)/$(Sts2XunitAssertModId)') and !$([System.IO.Directory]::Exists('$(Sts2ModsDir)/$(Sts2XunitAssertModId)'))"/>
+            <_Sts2DependencyModPathConflictingFile Include="$(Sts2ModsDir)/$(TestTheSpireModId)"
+                                                   Condition="Exists('$(Sts2ModsDir)/$(TestTheSpireModId)') and !$([System.IO.Directory]::Exists('$(Sts2ModsDir)/$(TestTheSpireModId)'))"/>
+        </ItemGroup>
+        <Delete Files="@(_Sts2DependencyModPathConflictingFile)"/>
         <MakeDir Directories="$(Sts2ModsDir)/$(Sts2XunitAssertModId);$(Sts2ModsDir)/$(TestTheSpireModId)"/>
         <ItemGroup>
             <_Sts2XunitAssertInstallPayload Include="$(Sts2XunitAssertPayloadDir)/**"/>
@@ -210,6 +329,11 @@
 
     <Target Name="InstallSts2TestMod" DependsOnTargets="ValidateSts2TestPaths;InstallSts2TestDependencyMods;CopySts2TestPayload;ConfigureSts2TestSettings">
         <Error Condition="'$(Sts2ModsDir)' == ''" Text="Set Sts2ModsDir or Sts2Path before installing STS2 tests."/>
+        <ItemGroup>
+            <_Sts2TestModPathConflictingFile Include="$(Sts2ModsDir)/$(Sts2TestModId)"
+                                             Condition="Exists('$(Sts2ModsDir)/$(Sts2TestModId)') and !$([System.IO.Directory]::Exists('$(Sts2ModsDir)/$(Sts2TestModId)'))"/>
+        </ItemGroup>
+        <Delete Files="@(_Sts2TestModPathConflictingFile)"/>
         <MakeDir Directories="$(Sts2ModsDir)/$(Sts2TestModId)"/>
         <Copy SourceFiles="@(Sts2TestPayload)"
               DestinationFolder="$(Sts2ModsDir)/$(Sts2TestModId)"
@@ -218,43 +342,67 @@
 
     <Target Name="RunSts2Tests" DependsOnTargets="InstallSts2TestMod">
         <Error Condition="'$(Sts2Executable)' == '' or !Exists('$(Sts2Executable)')" Text="STS2 executable was not found at $(Sts2Executable)."/>
+        <MakeDir Directories="$(Sts2TestLogDir)"/>
+        <Delete Files="$(Sts2RunLogPath)"/>
         <MakeDir Condition="$([MSBuild]::IsOSPlatform('Windows'))" Directories="$([System.IO.Path]::GetDirectoryName('$(Sts2TestResultPath)'))"/>
-        <Delete Condition="$([MSBuild]::IsOSPlatform('Windows'))" Files="$(Sts2TestResultPath)" TreatErrorsAsWarnings="true"/>
-        <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))"
-              Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test $(Sts2TestArgs)"
+        <Delete Condition="$([MSBuild]::IsOSPlatform('Windows'))" Files="$(Sts2TestResultPath)"/>
+        <Exec Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test $(Sts2TestArgs) &gt; &quot;$(Sts2RunLogPath)&quot; 2&gt;&amp;1"
               WorkingDirectory="$(Sts2Path)"
-              EnvironmentVariables="$(Sts2TestEnvironmentVariables);$(Sts2TestResultEnvironmentVariable)"
+              EnvironmentVariables="$(Sts2TestEnvironmentVariables);$(Sts2TestResultEnvironmentVariable);$(_Sts2HeadlessDisplay)"
               IgnoreExitCode="true"
-              IgnoreStandardErrorWarningFormat="true"/>
+              IgnoreStandardErrorWarningFormat="true">
+            <Output TaskParameter="ExitCode" PropertyName="_Sts2RunExitCode"/>
+        </Exec>
+        <Message Text="Full STS2 log: $(Sts2RunLogPath)" Importance="high"/>
+        <FilterTestTheSpireLog LogPath="$(Sts2RunLogPath)"
+                               StartMarker="$(TestTheSpireOutputStartMarker)"
+                               SummaryMarker="$(TestTheSpireSummaryMarker)">
+            <Output TaskParameter="SummaryLines" ItemName="_Sts2RunSummary"/>
+            <Output TaskParameter="PassingSummaryLines" ItemName="_Sts2RunPassingSummary"/>
+            <Output TaskParameter="FoundStart" PropertyName="_Sts2RunFoundStart"/>
+        </FilterTestTheSpireLog>
+        <Message Text="STS2 process exited with code $(_Sts2RunExitCode), but TestTheSpire reported success: @(_Sts2RunPassingSummary)"
+                 Importance="high"
+                 Condition="'$(_Sts2RunExitCode)' != '0' and '@(_Sts2RunPassingSummary)' != ''"/>
         <Error Condition="$([MSBuild]::IsOSPlatform('Windows')) and !Exists('$(Sts2TestResultPath)')" Text="STS2 test process ended before writing $(Sts2TestResultPath)."/>
         <ReadLinesFromFile Condition="$([MSBuild]::IsOSPlatform('Windows'))" File="$(Sts2TestResultPath)">
             <Output TaskParameter="Lines" ItemName="_Sts2RunTestResultCode"/>
         </ReadLinesFromFile>
         <Error Condition="$([MSBuild]::IsOSPlatform('Windows')) and '@(_Sts2RunTestResultCode)' != '0'" Text="STS2 tests failed with status @(_Sts2RunTestResultCode)."/>
-        <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
-              Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test $(Sts2TestArgs)"
-              WorkingDirectory="$(Sts2Path)"
-              EnvironmentVariables="$(Sts2TestEnvironmentVariables)"/>
+        <Error Condition="!$([MSBuild]::IsOSPlatform('Windows')) and '@(_Sts2RunPassingSummary)' == ''"
+               Text="STS2 tests failed or did not produce a passing TestTheSpire summary. Full log: $(Sts2RunLogPath). Process exit code: $(_Sts2RunExitCode). Summary: @(_Sts2RunSummary)"/>
     </Target>
 
     <Target Name="ListSts2Tests" DependsOnTargets="InstallSts2TestMod">
         <Error Condition="'$(Sts2Executable)' == '' or !Exists('$(Sts2Executable)')" Text="STS2 executable was not found at $(Sts2Executable)."/>
+        <MakeDir Directories="$(Sts2TestLogDir)"/>
+        <Delete Files="$(Sts2ListLogPath)"/>
         <MakeDir Condition="$([MSBuild]::IsOSPlatform('Windows'))" Directories="$([System.IO.Path]::GetDirectoryName('$(Sts2TestResultPath)'))"/>
-        <Delete Condition="$([MSBuild]::IsOSPlatform('Windows'))" Files="$(Sts2TestResultPath)" TreatErrorsAsWarnings="true"/>
-        <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))"
-              Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test --sts2-test-list $(Sts2TestArgs)"
+        <Delete Condition="$([MSBuild]::IsOSPlatform('Windows'))" Files="$(Sts2TestResultPath)"/>
+        <Exec Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test --sts2-test-list $(Sts2TestArgs) &gt; &quot;$(Sts2ListLogPath)&quot; 2&gt;&amp;1"
               WorkingDirectory="$(Sts2Path)"
-              EnvironmentVariables="$(Sts2TestEnvironmentVariables);$(Sts2TestResultEnvironmentVariable)"
+              EnvironmentVariables="$(Sts2TestEnvironmentVariables);$(Sts2TestResultEnvironmentVariable);$(_Sts2HeadlessDisplay)"
               IgnoreExitCode="true"
-              IgnoreStandardErrorWarningFormat="true"/>
+              IgnoreStandardErrorWarningFormat="true">
+            <Output TaskParameter="ExitCode" PropertyName="_Sts2ListExitCode"/>
+        </Exec>
+        <Message Text="Full STS2 log: $(Sts2ListLogPath)" Importance="high"/>
+        <FilterTestTheSpireLog LogPath="$(Sts2ListLogPath)"
+                               StartMarker="$(TestTheSpireOutputStartMarker)"
+                               SummaryMarker="$(TestTheSpireSummaryMarker)">
+            <Output TaskParameter="SummaryLines" ItemName="_Sts2ListSummary"/>
+            <Output TaskParameter="PassingSummaryLines" ItemName="_Sts2ListPassingSummary"/>
+            <Output TaskParameter="FoundStart" PropertyName="_Sts2ListFoundStart"/>
+        </FilterTestTheSpireLog>
+        <Message Text="STS2 process exited with code $(_Sts2ListExitCode), but TestTheSpire reported success: @(_Sts2ListPassingSummary)"
+                 Importance="high"
+                 Condition="'$(_Sts2ListExitCode)' != '0' and '@(_Sts2ListPassingSummary)' != ''"/>
         <Error Condition="$([MSBuild]::IsOSPlatform('Windows')) and !Exists('$(Sts2TestResultPath)')" Text="STS2 test process ended before writing $(Sts2TestResultPath)."/>
         <ReadLinesFromFile Condition="$([MSBuild]::IsOSPlatform('Windows'))" File="$(Sts2TestResultPath)">
             <Output TaskParameter="Lines" ItemName="_Sts2ListTestResultCode"/>
         </ReadLinesFromFile>
         <Error Condition="$([MSBuild]::IsOSPlatform('Windows')) and '@(_Sts2ListTestResultCode)' != '0'" Text="STS2 test listing failed with status @(_Sts2ListTestResultCode)."/>
-        <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
-              Command="&quot;$(Sts2Executable)&quot; --headless --force-steam=off --sts2-test --sts2-test-list $(Sts2TestArgs)"
-              WorkingDirectory="$(Sts2Path)"
-              EnvironmentVariables="$(Sts2TestEnvironmentVariables)"/>
+        <Error Condition="!$([MSBuild]::IsOSPlatform('Windows')) and '@(_Sts2ListPassingSummary)' == ''"
+               Text="STS2 test listing failed or did not produce a passing TestTheSpire summary. Full log: $(Sts2ListLogPath). Process exit code: $(_Sts2ListExitCode). Summary: @(_Sts2ListSummary)"/>
     </Target>
 </Project>

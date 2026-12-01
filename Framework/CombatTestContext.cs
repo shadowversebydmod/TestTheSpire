@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
@@ -22,6 +23,9 @@ namespace TestTheSpire;
 public sealed class CombatTestContext
 {
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(30);
+    private static readonly FieldInfo? CombatStateChangedField = typeof(CombatStateTracker).GetField(
+        nameof(CombatStateTracker.CombatStateChanged),
+        BindingFlags.Instance | BindingFlags.NonPublic);
     private readonly NGame _game;
     private Action<GameAction>? _trackChecksumActionStart;
     private Action<GameAction>? _generateMissingPostActionChecksum;
@@ -106,7 +110,7 @@ public sealed class CombatTestContext
             showTransition: false);
 
         await WaitForStatic(
-            () => CombatManager.Instance.IsInProgress && CombatManager.Instance.IsPartOfPlayerTurn(player),
+            () => CombatManager.Instance.IsInProgress && player.PlayerCombatState?.Phase == PlayerTurnPhase.Play,
             "Combat play phase did not begin.");
 
         game.SetScreenShakeTarget(game.RootSceneContainer);
@@ -180,7 +184,7 @@ public sealed class CombatTestContext
     public async Task<TCard> AddToHand<TCard>(Player owner) where TCard : CardModel
     {
         var card = CombatState.CreateCard<TCard>(owner);
-        await CardPileCmd.AddGeneratedCardToCombat(card, PileType.Hand, owner, CardPilePosition.Bottom);
+        await CardPileCmd.AddGeneratedCardToCombat(card, PileType.Hand, owner);
         await WaitFor(
             () => PileType.Hand.GetPile(owner).Cards.Contains(card),
             $"Injected {typeof(TCard).Name} did not appear in hand.");
@@ -213,13 +217,23 @@ public sealed class CombatTestContext
         await WaitForIdle();
     }
 
+    public async Task EnsureActionExecutedForCleanupAsync(string displayName)
+    {
+        if (ExecutedActionCount > 0) return;
+
+        Log.Info(
+            $"[{CombatTestBootstrap.LogPrefix}] {displayName} completed without a GameAction; " +
+            "enqueueing cleanup no-op action.");
+        await EnqueueNetworkAction(new CombatTestNoOpAction(Player.NetId));
+    }
+
     public async Task EndPlayerTurn()
     {
         if (CombatState.CurrentSide != CombatSide.Player)
             throw new InvalidOperationException("Cannot end the player turn while it is not the player's turn.");
 
         var currentRound = CombatState.RoundNumber;
-        PlayerCmd.EndTurn(Player, false, () => Task.CompletedTask);
+        PlayerCmd.EndTurn(Player, false);
 
         await WaitFor(
             () => CombatState.CurrentSide == CombatSide.Player && CombatState.RoundNumber > currentRound,
@@ -236,10 +250,10 @@ public sealed class CombatTestContext
         where TPower : PowerModel
     {
         var power = await PowerCmd.Apply<TPower>(
-            new ThrowingPlayerChoiceContext(),
+            new BlockingPlayerChoiceContext(),
             target,
             amount,
-            applier ?? target,
+            applier,
             cardSource,
             true);
         await WaitForIdle();
@@ -315,6 +329,8 @@ public sealed class CombatTestContext
 
     private static async Task ResetEnvironmentAsync(NGame game)
     {
+        RemoveBackendIncompatibleCombatStateSubscribers();
+
         if (RunManager.Instance.DebugOnlyGetState() != null)
             try
             {
@@ -338,6 +354,19 @@ public sealed class CombatTestContext
         await NextFrame();
     }
 
+    private static void RemoveBackendIncompatibleCombatStateSubscribers()
+    {
+        if (!TestMode.IsOn || CombatStateChangedField == null) return;
+
+        var tracker = CombatManager.Instance.StateTracker;
+        if (CombatStateChangedField.GetValue(tracker) is not Delegate subscribers) return;
+
+        CombatStateChangedField.SetValue(tracker, null);
+        Log.Warn(
+            $"[{CombatTestBootstrap.LogPrefix}] Removed {subscribers.GetInvocationList().Length} " +
+            "CombatStateChanged subscriber(s) that are invalid while STS2 TestMode is active.");
+    }
+
     private static async Task WaitForStatic(Func<bool> condition, string timeoutMessage)
     {
         var deadline = DateTime.UtcNow + WaitTimeout;
@@ -353,5 +382,33 @@ public sealed class CombatTestContext
     {
         var tree = (SceneTree)Engine.GetMainLoop();
         await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+    }
+
+    private sealed class CombatTestNoOpAction : GameAction
+    {
+        public CombatTestNoOpAction(ulong ownerId)
+        {
+            OwnerId = ownerId;
+        }
+
+        public override ulong OwnerId { get; }
+
+        public override GameActionType ActionType => GameActionType.Any;
+
+        protected override Task ExecuteAction()
+        {
+            return Task.CompletedTask;
+        }
+
+        public override INetAction ToNetAction()
+        {
+            throw new NotSupportedException(
+                $"{nameof(CombatTestNoOpAction)} is only used inside the local test runner.");
+        }
+
+        public override string ToString()
+        {
+            return $"{nameof(CombatTestNoOpAction)} owner {OwnerId}";
+        }
     }
 }
