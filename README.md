@@ -4,7 +4,7 @@
 
 TestTheSpire 是一个用于 Slay the Spire 2 的测试框架。利用这个框架，可以在纯命令行环境下，不通过 steam 启动游戏直接进行测试。这使得通过 AI 完成完整的 代码编写->测试->Review 回环成为可能，从而提升 AI 代码编写的效率与可靠性，使得长时间执行卡牌编写任务成为可能。
 
-这个项目依赖本机 STS2 本体。编译时会引用 `sts2.dll` 和 `GodotSharp.dll`，运行测试时会启动 STS2 可执行文件，并使用 headless 参数进入测试流程。
+本地构建默认引用游戏目录中的 `sts2.dll` 和 `GodotSharp.dll`。CI 可以用 NuGet 引用程序集编译框架。运行战斗测试时仍需安装 STS2，测试框架会以 headless 模式启动游戏。
 
 English Readme: [README.en.md](README.en.md)。
 
@@ -235,13 +235,17 @@ NuGet 包会生成到：
 artifacts/packages/TestTheSpire.0.1.8.nupkg
 ```
 
-发布到 nuget.org：
+### 自动发版
+
+向 `main` 推送提交或发起 PR 时，GitHub Actions 会构建并上传 `.nupkg`，可在该次运行的 Artifacts 中下载。要在没有安装游戏的机器上复现 CI 打包，运行 `dotnet pack -c Release -p:UseSts2ReferencePackages=true`。
+
+首次发布前，用 NuGet 包所有者账号 `MagicalAstrogy` 创建 Trusted Publishing 策略。GitHub 仓库所有者填 `shadowversebydmod`，仓库名填 `TestTheSpire`，工作流文件名填 `release.yml`，Environment 留空。[NuGet 配置说明](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
+
+发版时，将 `TestTheSpire.csproj` 中的 `Version` 和 `buildTransitive/TestTheSpire.targets` 中的 `TestTheSpireVersion` 更新为目标版本并提交。在该提交上创建并推送同版本标签，例如：
 
 ```bash
-dotnet nuget push artifacts/packages/TestTheSpire.0.1.8.nupkg \
-  --api-key "$NUGET_API_KEY" \
-  --source https://api.nuget.org/v3/index.json \
-  --skip-duplicate
+git tag v0.1.8
+git push origin v0.1.8
 ```
 
-NuGet 版本号发布后无法覆盖。下一次发布前先修改 `TestTheSpire.csproj` 里的 `<Version>`。
+标签触发的工作流会核对版本，用 OIDC 获取临时凭据，将同一个 `.nupkg` 发布到 NuGet.org 并附到 GitHub Release。

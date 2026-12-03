@@ -4,7 +4,7 @@
 
 TestTheSpire is a testing framework for Slay the Spire 2. It lets STS2 mod tests run from a plain command-line environment, without starting the game through Steam. In an AI-assisted development workflow, the same loop can write code, run tests, and bring the result back for review. Long card implementation runs become easier to keep reliable because failures point to a concrete combat test instead of a manual launch step.
 
-This project depends on a local STS2 install. The build references `sts2.dll` and `GodotSharp.dll`, and the run targets start the STS2 executable with headless arguments.
+Local builds reference `sts2.dll` and `GodotSharp.dll` from the game directory by default. CI can compile the framework against NuGet reference assemblies. Running combat tests requires an installed copy of STS2, which the test targets launch in headless mode.
 
 中文说明见 [README.md](README.md).
 
@@ -235,13 +235,17 @@ The NuGet package is written to:
 artifacts/packages/TestTheSpire.0.1.8.nupkg
 ```
 
-For nuget.org:
+### Automated releases
+
+Pushes and pull requests to `main` build the NuGet package. Download the `.nupkg` from the workflow run's artifacts. To reproduce the CI build on a machine without the game, run `dotnet pack -c Release -p:UseSts2ReferencePackages=true`.
+
+Before the first release, create a Trusted Publishing policy under the NuGet package owner account `MagicalAstrogy`. Set the GitHub repository owner to `shadowversebydmod`, the repository to `TestTheSpire`, and the workflow filename to `release.yml`. Leave the environment empty. [NuGet setup guide](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
+
+To release, set `Version` in `TestTheSpire.csproj` and `TestTheSpireVersion` in `buildTransitive/TestTheSpire.targets` to the target version. Commit the change, then tag that commit and push the tag. For example, to release 0.1.8, run
 
 ```bash
-dotnet nuget push artifacts/packages/TestTheSpire.0.1.8.nupkg \
-  --api-key "$NUGET_API_KEY" \
-  --source https://api.nuget.org/v3/index.json \
-  --skip-duplicate
+git tag v0.1.8
+git push origin v0.1.8
 ```
 
-NuGet versions cannot be overwritten. Change `<Version>` in `TestTheSpire.csproj` before the next publish.
+The tag workflow checks the versions, obtains a short-lived NuGet credential via OIDC, publishes the package to NuGet.org, and attaches the same `.nupkg` to the GitHub Release.

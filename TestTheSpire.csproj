@@ -23,7 +23,12 @@
         <GodotSharpPath Condition="'$(GodotSharpPath)' == ''">$(Sts2DataDir)/GodotSharp/Api/Debug/GodotSharp.dll</GodotSharpPath>
     </PropertyGroup>
 
-    <ItemGroup>
+    <ItemGroup Condition="'$(UseSts2ReferencePackages)' == 'true'">
+        <PackageReference Include="FuYnAloft.Sts2.References" Version="0.114.0-beta" IncludeAssets="compile" PrivateAssets="all"/>
+        <PackageReference Include="GodotSharp" Version="4.5.1" IncludeAssets="compile" PrivateAssets="all"/>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(UseSts2ReferencePackages)' != 'true'">
         <Reference Include="sts2">
             <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
             <Private>false</Private>
@@ -56,7 +61,7 @@
               PackagePath=""/>
     </ItemGroup>
 
-    <Target Name="ValidateGameFolder" BeforeTargets="ResolveReferences">
+    <Target Name="ValidateGameFolder" BeforeTargets="ResolveReferences" Condition="'$(UseSts2ReferencePackages)' != 'true'">
         <Error Condition="'$(Sts2DataDir)' == ''" Text="Set Sts2DataDir before building TestTheSpire."/>
         <Error Condition="!Exists('$(Sts2DataDir)/sts2.dll')" Text="sts2.dll was not found under $(Sts2DataDir)."/>
         <Error Condition="!Exists('$(GodotSharpPath)')" Text="GodotSharp.dll was not found at $(GodotSharpPath)."/>
